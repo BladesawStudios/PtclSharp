@@ -4,12 +4,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PtclLibRoot Condition="'$(PtclLibRoot)' == ''">$(MSBuildThisFileDirectory)..\..\lib</PtclLibRoot>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\PtclSharp\PtclSharp.csproj" />
-    <ProjectReference Include="..\..\lib\BntxSharp\src\BntxSharp\BntxSharp.csproj" />
-    <ProjectReference Include="..\..\lib\TxtgSharp\src\TxtgSharp\TxtgSharp.csproj" />
+    <ProjectReference Include="$(PtclLibRoot)\BntxSharp\src\BntxSharp\BntxSharp.csproj" />
+    <ProjectReference Include="$(PtclLibRoot)\TxtgSharp\src\TxtgSharp\TxtgSharp.csproj" />
   </ItemGroup>
 
 </Project>

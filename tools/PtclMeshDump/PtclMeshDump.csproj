@@ -5,6 +5,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PtclLibRoot Condition="'$(PtclLibRoot)' == ''">$(MSBuildThisFileDirectory)..\..\lib</PtclLibRoot>
   </PropertyGroup>
 
   <ItemGroup>
@@ -15,10 +16,10 @@
 
   <ItemGroup>
     <Reference Include="Syroot.BinaryData">
-      <HintPath>..\..\lib\BfresLibrary\Libraries\Syroot.BinaryData.dll</HintPath>
+      <HintPath>$(PtclLibRoot)\BfresLibrary\Libraries\Syroot.BinaryData.dll</HintPath>
     </Reference>
     <Reference Include="Syroot.Maths">
-      <HintPath>..\..\lib\BfresLibrary\Libraries\Syroot.Maths.dll</HintPath>
+      <HintPath>$(PtclLibRoot)\BfresLibrary\Libraries\Syroot.Maths.dll</HintPath>
     </Reference>
   </ItemGroup>
 
