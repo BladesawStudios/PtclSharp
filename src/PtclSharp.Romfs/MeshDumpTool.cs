@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace PtclSharp.Rendering.Assets;
+namespace PtclSharp.Romfs;
 
 /// <summary>
 /// Runs <c>PtclMeshDump</c> to turn an effect's G3D models and volume primitives into a .pmesh cache. The dump runs out of process because its BfresLibrary

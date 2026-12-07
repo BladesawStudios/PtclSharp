@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 
-namespace PtclSharp.Rendering.Assets;
+namespace PtclSharp.Romfs;
 
 /// <summary>Reads one file out of a SARC archive (the game's resident resource pack).</summary>
 public static class SarcReader

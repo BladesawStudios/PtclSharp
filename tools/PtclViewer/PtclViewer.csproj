@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\PtclSharp.Rendering\PtclSharp.Rendering.csproj" />
+    <ProjectReference Include="..\..\src\PtclSharp.Romfs\PtclSharp.Romfs.csproj" />
   </ItemGroup>
 
 </Project>

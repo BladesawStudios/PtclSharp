@@ -6,10 +6,11 @@ layout(location = 0) out float scaled;
 uniform sampler2D linearDepth;   // the scene's view-space distance, as texel * distanceScale + distanceOffset world units
 uniform float distanceScale;
 uniform float distanceOffset;
-uniform float scale;             // the particle shaders' depth scale (view block row 18, w)
+uniform float offset;            // what the program adds to the texel times scale to get the distance back
+uniform float scale;
 
-// The particle shaders compute the scene distance as texel * scale + offset, so the texture holds the distance divided by the scale.
+// The particle shaders compute the scene distance as texel * scale + offset, so the texture holds the inverse of that.
 void main()
 {
-    scaled = (texture(linearDepth, uv).r * distanceScale + distanceOffset) / scale;
+    scaled = (texture(linearDepth, uv).r * distanceScale + distanceOffset - offset) / scale;
 }

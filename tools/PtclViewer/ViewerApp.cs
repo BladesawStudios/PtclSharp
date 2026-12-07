@@ -7,6 +7,7 @@ using PtclSharp.Rendering.Assets;
 using PtclSharp.Rendering.Drawing;
 using PtclSharp.Rendering.Imaging;
 using PtclSharp.Rendering.Post;
+using PtclSharp.Romfs;
 using Silk.NET.Input;
 using Silk.NET.OpenGL;
 using Silk.NET.OpenGL.Extensions.ImGui;
@@ -57,6 +58,9 @@ public sealed unsafe class ViewerApp
 
     private readonly EffectSystem _system = new();
     private EffectAssets? _assets;
+    private RomfsEffect? _effect;
+    private IReadOnlyList<EmitterSetResource> _sets = [];
+    private EffectRomfs _romfs = null!;
     private EmitterSetInstance? _instance;
     private EmitterSetResource? _currentSet;
     private string[] _files = [];
@@ -114,13 +118,8 @@ public sealed unsafe class ViewerApp
         _bloomSettings.Intensity = _opt.BloomIntensity;
         _bloomSettings.Threshold = _opt.BloomThreshold;
 
-        string effectDir = Path.Combine(_opt.RomRoot, "Effect");
-        // BotW names its effect files <name>.sesetlist, TotK <name>.Product.110.esetb.byml.zs (a few are <name>.Nin_NX_NVN...).
-        _files = !Directory.Exists(effectDir) ? []
-            : IsTotk
-                ? Directory.GetFiles(effectDir, "*.esetb.byml.zs").Select(p => Path.GetFileName(p)[..^".esetb.byml.zs".Length])
-                    .Order(StringComparer.OrdinalIgnoreCase).ToArray()
-                : Directory.GetFiles(effectDir, "*.sesetlist").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.OrdinalIgnoreCase).ToArray()!;
+        _romfs = new EffectRomfs(_opt.RomRoot);
+        _files = _romfs.EffectNames();
 
         if (_opt.ShotPath is null)
         {
@@ -156,16 +155,17 @@ public sealed unsafe class ViewerApp
     {
         try
         {
-            string path = IsTotk ? TotkEffectPath(name) : Path.Combine(_opt.RomRoot, "Effect", name + ".sesetlist");
-            PtclFile file = IsTotk
-                ? PtclFile.ReadEsetb(File.ReadAllBytes(path), ZsDictionary())
-                : PtclFile.ReadSesetlist(File.ReadAllBytes(path));
+            RomfsEffect effect = _romfs.Open(name);
             _system.KillAll();
-            _assets = _renderer.LoadEffect(name, file, IsTotk ? Path.Combine(_opt.RomRoot, "TexToGo") : Path.Combine(_opt.RomRoot, "Pack", "Bootup.pack"), path);
-            _system.Primitives = id => _assets.Meshes.Primitive(id);
-            int index = setName is null ? 0 : Math.Max(0, _assets.Sets.ToList().FindIndex(s => s.Name.Equals(setName, StringComparison.OrdinalIgnoreCase)));
-            if (setName is not null && int.TryParse(setName, out int n) && n < _assets.Sets.Count) index = n;
-            _status = $"{name}: {_assets.Sets.Count} emitter sets";
+            _assets?.Dispose();
+            _assets = _renderer.Load(effect);
+            _effect = effect;
+            IEmitterResourceReader reader = EmitterResourceReaders.For(effect.File.Version);
+            _sets = effect.File.Vfxb.EmitterSets.Select(set => reader.ReadSet(effect.File.Vfxb, set)).ToArray();
+            _system.Primitives = effect.Primitive;
+            int index = setName is null ? 0 : Math.Max(0, _sets.ToList().FindIndex(s => s.Name.Equals(setName, StringComparison.OrdinalIgnoreCase)));
+            if (setName is not null && int.TryParse(setName, out int n) && n < _sets.Count) index = n;
+            _status = $"{name}: {_sets.Count} emitter sets";
             Spawn(index);
         }
         catch (Exception e)
@@ -176,33 +176,12 @@ public sealed unsafe class ViewerApp
         }
     }
 
-    private bool IsTotk => Directory.Exists(Path.Combine(_opt.RomRoot, "TexToGo"));
-
-    private string TotkEffectPath(string name)
-    {
-        string directory = Path.Combine(_opt.RomRoot, "Effect");
-        foreach (string suffix in new[] { ".esetb.byml.zs", ".Product.110.esetb.byml.zs", ".Nin_NX_NVN.esetb.byml.zs" })
-            if (File.Exists(Path.Combine(directory, name + suffix)))
-                return Path.Combine(directory, name + suffix);
-        throw new FileNotFoundException($"no TotK effect file for {name} in {directory}");
-    }
-
-    private byte[]? _zsDictionary;
-
-    // TotK compresses its effect files against zs.zsdic, which ships inside Pack/ZsDic.pack.zs.
-    private byte[] ZsDictionary()
-    {
-        if (_zsDictionary is not null) return _zsDictionary;
-        byte[] pack = PtclFile.DecompressZstd(File.ReadAllBytes(Path.Combine(_opt.RomRoot, "Pack", "ZsDic.pack.zs")));
-        return _zsDictionary = SarcReader.Extract(pack, "zs.zsdic") ?? throw new InvalidDataException("zs.zsdic is not in ZsDic.pack.zs");
-    }
-
     private void Spawn(int index)
     {
-        if (_assets is null || index < 0 || index >= _assets.Sets.Count) return;
+        if (_assets is null || index < 0 || index >= _sets.Count) return;
         _system.KillAll();
         _setIndex = index;
-        _currentSet = _assets.Sets[index];
+        _currentSet = _sets[index];
         _instance = _system.CreateEmitterSet(_currentSet);
         _instance.Color = _opt.SetColor;
         _totalFrames = 0;
@@ -225,7 +204,7 @@ public sealed unsafe class ViewerApp
         {
             // restart when the effect ends, or after the loop length for effects that never end (looping effects, emitters with infinite life)
             bool finished = !_instance.IsAlive || (_loopSeconds > 0f && _totalFrames >= _loopSeconds * _opt.Fps);
-            if (finished) Spawn(_cycleSets ? (_setIndex + 1) % Math.Max(_assets.Sets.Count, 1) : _setIndex);
+            if (finished) Spawn(_cycleSets ? (_setIndex + 1) % Math.Max(_sets.Count, 1) : _setIndex);
         }
     }
 
@@ -330,7 +309,7 @@ public sealed unsafe class ViewerApp
         {
             LoadEffect(name);
             if (_assets is null) continue;
-            for (int si = 0; si < Math.Min(_assets.Sets.Count, _opt.SurveyMaxSets); si++)
+            for (int si = 0; si < Math.Min(_sets.Count, _opt.SurveyMaxSets); si++)
             {
                 Spawn(si);
                 _loop = false;
@@ -339,15 +318,15 @@ public sealed unsafe class ViewerApp
                     while (_totalFrames + 0.001 < mark) Step(1f);
                     if (_opt.AutoFrame) FrameParticles();
                     RenderScene(w, h);
-                    string safe = _assets.Sets[si].Name;
+                    string safe = _sets[si].Name;
                     SaveColor(Path.Combine(dir, $"{name}__{safe}_{(int)mark:D3}.png"), w, h);
                 }
                 total++;
             }
             int bad = 0;
-            for (int v = 0; v < _assets.VariationCount; v++) if (_assets.GetProgram(v) is null) bad++;
+            for (int v = 0; v < _effect!.VariationCount; v++) if (_assets.GetProgram(v) is null) bad++;
             shaderFails += bad;
-            Console.WriteLine($"{name}: sets={_assets.Sets.Count} variations={_assets.VariationCount} shaderFailures={bad} {string.Join("; ", _assets.Messages.Distinct().Take(4))}");
+            Console.WriteLine($"{name}: sets={_sets.Count} variations={_effect!.VariationCount} shaderFailures={bad} {string.Join("; ", _assets.Messages.Distinct().Take(4))}");
         }
         Console.WriteLine($"survey done: {names.Length} effects, {total} sets shot, {shaderFails} shader failures");
         _window.Close();
@@ -377,12 +356,12 @@ public sealed unsafe class ViewerApp
             foreach (Emitter e in _instance.AllEmitters)
             {
                 EmitterResource r = e.Res;
-                string tex = string.Join(",", r.Textures.Select(t => t.IsValid ? _assets.Textures.NameOf(t.Guid) : "-"));
+                string tex = string.Join(",", r.Textures.Select(t => t.IsValid ? _effect!.TextureName(t.Guid) : "-"));
                 int live = 0;
                 for (int i = 0; i < e.ParticleCount; i++) if (e.Particles.CreateId[i] != 0) live++;
                 Console.WriteLine($"  {r.Name,-24} calc={r.Calc} shape={r.Volume} follow={r.Follow} shader={r.ShaderIndex} blend={r.Render.BlendMode}/{(r.Render.BlendEnable ? "on" : "off")} depth={r.Render.DepthTest}/{r.Render.DepthWrite} cull={r.Render.CullMode} path={r.DrawPath} act={r.CustomActionIndex} cs={r.CustomShaderIndex} sort={r.SortType} tex=[{tex}] live={live}/{e.ParticleCount}");
             }
-        foreach (string m in (_assets?.Messages ?? []).Concat(_renderer.Warnings).Distinct()) Console.WriteLine("note: " + m);
+        foreach (string m in (_assets?.Messages ?? Enumerable.Empty<string>()).Concat(_renderer.Warnings).Distinct()) Console.WriteLine("note: " + m);
         _shotStep++;
         _window.Close();
     }
@@ -438,11 +417,11 @@ public sealed unsafe class ViewerApp
         if (_assets is not null)
         {
             ImGui.Separator();
-            ImGui.Text($"{_assets.Name} - sets ({_assets.Sets.Count})");
+            ImGui.Text($"{_assets.Name} - sets ({_sets.Count})");
             if (ImGui.BeginListBox("##sets", new Vector2(-1, 120)))
             {
-                for (int i = 0; i < _assets.Sets.Count; i++)
-                    if (ImGui.Selectable(_assets.Sets[i].Name, i == _setIndex)) Spawn(i);
+                for (int i = 0; i < _sets.Count; i++)
+                    if (ImGui.Selectable(_sets[i].Name, i == _setIndex)) Spawn(i);
                 ImGui.EndListBox();
             }
         }
