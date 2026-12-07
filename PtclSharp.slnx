@@ -31,5 +31,6 @@
     <Project Path="src/PtclSharp.Models/PtclSharp.Models.csproj" />
     <Project Path="src/PtclSharp.Simulation/PtclSharp.Simulation.csproj" />
     <Project Path="src/PtclSharp.Rendering/PtclSharp.Rendering.csproj" />
+    <Project Path="src/PtclSharp.Romfs/PtclSharp.Romfs.csproj" />
   </Folder>
 </Solution>

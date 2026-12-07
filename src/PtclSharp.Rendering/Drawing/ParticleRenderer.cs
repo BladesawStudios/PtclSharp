@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using PtclSharp.Assets;
 using PtclSharp.Rendering.Assets;
 using PtclSharp.Rendering.Gl;
 using PtclSharp.Rendering.Lighting;
@@ -29,7 +30,6 @@ public sealed unsafe class ParticleRenderer : IDisposable
     ParticleView _view;
     Matrix4x4 _billboard = Matrix4x4.Identity;
     Vector3 _eye;
-    uint _sceneDepth;
 
     public ParticleRenderer(GL gl, GameEnvironment? environment = null)
     {
@@ -57,16 +57,15 @@ public sealed unsafe class ParticleRenderer : IDisposable
 
     public List<string> Warnings { get; } = [];
 
-    /// <summary>Loads an effect file's GPU assets, built on this renderer's environment and fallback textures.</summary>
-    public EffectAssets LoadEffect(string name, PtclFile file, string? bootupPack, string effectPath) =>
-        new(_gl, Textures, Environment, name, file, bootupPack, effectPath);
+    /// <summary>The GPU side of an effect source, built on this renderer's environment and fallback textures. Dispose it when the effect is dropped.</summary>
+    public EffectAssets Load(IEffectSource source) => new(_gl, Textures, Environment, source);
 
     /// <summary>Starts a pass: uploads the view, prepares the scene inputs and switches to the game's clip conventions.</summary>
     public void Begin(in ParticleView view)
     {
         _view = view;
         DrawCalls = ParticlesDrawn = 0;
-        _sceneDepth = _scene.PrepareDepth(view) ?? Textures.White;
+        _scene.Begin();
         _uniforms.Upload(_viewBuffer, MemoryMarshal.AsBytes(ViewBlock.Build(view, out _eye, out _billboard).AsSpan()));
         _uniforms.Upload(_totkViewBuffer, MemoryMarshal.AsBytes(ViewBlock.BuildTotk(view).AsSpan()));
         _uniforms.Upload(_sceneShadingBuffer, Environment.BuildSceneShadingInfo());
@@ -78,6 +77,7 @@ public sealed unsafe class ParticleRenderer : IDisposable
     {
         _gl.ClipControl(ClipControlOrigin.LowerLeft, ClipControlDepth.NegativeOneToOne);
         _gl.BindVertexArray(0);
+        _samplers.Unbind();
     }
 
     public void DrawSet(EmitterSetInstance set, EffectAssets assets, Func<Emitter, bool>? visible = null)
@@ -106,11 +106,13 @@ public sealed unsafe class ParticleRenderer : IDisposable
             return;
 
         EmitterGpu gpu = GpuFor(emitter, resource);
-        UploadBlocks(emitter, gpu, program.UniformBlocks.ContainsKey("NnVfx2ViewParam"));
+        bool totk = program.UniformBlocks.ContainsKey("NnVfx2ViewParam");
+        UploadBlocks(emitter, gpu, totk);
+        uint depth = _scene.Depth(_view, totk) ?? Textures.White;
         RenderStates.Apply(_gl, resource.Render);
         _gl.UseProgram(program.Handle);
         BindBlocks(program, gpu);
-        _samplers.Bind(program, resource, assets, _sceneDepth, () => _scene.Color(_view.Width, _view.Height));
+        _samplers.Bind(program, resource, assets, depth, () => _scene.Color(_view.Width, _view.Height));
 
         if (emitter.Plugin is not null)
         {
@@ -127,7 +129,7 @@ public sealed unsafe class ParticleRenderer : IDisposable
         int count = emitter.ParticleCount;
         int[]? order = SortOrder.For(emitter, _view.View);
         int instances = order?.Length ?? count;
-        GpuMesh? mesh = resource.G3dPrimitiveId != ulong.MaxValue ? assets.Meshes.GetMesh(resource.G3dPrimitiveId) : null;
+        GpuMesh? mesh = resource.G3dPrimitiveId != ulong.MaxValue ? assets.Meshes.Get(resource.G3dPrimitiveId) : null;
         if (resource.G3dPrimitiveId != ulong.MaxValue && mesh is null)
             Warn($"mesh:{assets.Name}:{resource.G3dPrimitiveId:X}", $"{resource.Name}: model {resource.G3dPrimitiveId:X} not found");
 

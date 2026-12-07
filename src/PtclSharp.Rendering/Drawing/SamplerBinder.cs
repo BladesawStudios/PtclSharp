@@ -82,6 +82,13 @@ internal sealed class SamplerBinder : IDisposable
         _gl.SamplerParameter(sampler, SamplerParameterI.WrapT, (int)(slot is null ? GLEnum.ClampToEdge : Wrap(slot.WrapV)));
     }
 
+    /// <summary>Takes the sampler objects off their units, so a host's own textures sample by their own parameters again.</summary>
+    public void Unbind()
+    {
+        for (uint unit = 0; unit < _samplers.Length; unit++)
+            _gl.BindSampler(unit, 0);
+    }
+
     public void Dispose()
     {
         foreach (uint sampler in _samplers)
