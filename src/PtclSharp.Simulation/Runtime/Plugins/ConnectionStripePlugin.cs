@@ -17,12 +17,14 @@ public sealed class ConnectionStripePlugin : EmitterPlugin
     public ConnectionStripePlugin(Emitter emitter) : base(emitter)
     {
         byte[] d = emitter.Res.Plugin!.Data;
-        _calcType = I(d, 0);
-        _option = I(d, 8);
-        _numDivide = I(d, 0x10);
-        _connectionType = I(d, 0x14);
-        _headAlpha = F(d, 0x18);
-        _tailAlpha = F(d, 0x1C);
+        bool totk = emitter.Res.Plugin.Totk;
+        int shift = totk ? 0xC : 0;
+        _calcType = totk ? d[0] : I(d, 0);
+        _option = totk ? d[2] : I(d, 8);
+        _numDivide = I(d, 0x10 - shift);
+        _connectionType = I(d, 0x14 - shift);
+        _headAlpha = F(d, 0x18 - shift);
+        _tailAlpha = F(d, 0x1C - shift);
         _random = new Vector4(emitter.Random.GetFloat(), emitter.Random.GetFloat(), emitter.Random.GetFloat(), emitter.Random.GetFloat());
     }
 

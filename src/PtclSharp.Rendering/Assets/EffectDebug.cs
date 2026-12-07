@@ -44,6 +44,6 @@ internal static class EffectDebug
         if (FragmentExpression is null)
             return source;
         source = source.Replace("return;", ";");
-        return source[..source.LastIndexOf('}')] + "out_color0 = " + FragmentExpression + ";\n}\n";
+        return source[..source.LastIndexOf('}')] + (source.Contains("out vec4 sysOutputColor0") ? "sysOutputColor0 = " : "out_color0 = ") + FragmentExpression + ";\n}\n";
     }
 }

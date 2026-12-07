@@ -186,7 +186,7 @@ public sealed class BotwEmitterResourceReader : IEmitterResourceReader
 
     // ------------------------------------------------------------------ chunks
 
-    private static void ReadChunks(VfxbFile file, EmitterResource r, Dictionary<string, VfxbNode> chunks)
+    internal static void ReadChunks(VfxbFile file, EmitterResource r, Dictionary<string, VfxbNode> chunks)
     {
         PtclLayoutSet layouts = file.Layouts;
         (string Fourcc, EmitterAnimType Type)[] ea =

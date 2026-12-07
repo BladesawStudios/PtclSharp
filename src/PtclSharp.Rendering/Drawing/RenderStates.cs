@@ -18,6 +18,7 @@ internal static class RenderStates
                 2 => (BlendingFactor.SrcAlpha, BlendingFactor.One, BlendEquationModeEXT.FuncReverseSubtract),
                 3 => (BlendingFactor.Zero, BlendingFactor.SrcColor, BlendEquationModeEXT.FuncAdd),
                 4 => (BlendingFactor.OneMinusDstColor, BlendingFactor.One, BlendEquationModeEXT.FuncAdd),
+                5 => (BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha, BlendEquationModeEXT.FuncAdd),   // premultiplied
                 _ => (BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendEquationModeEXT.FuncAdd)
             };
             gl.BlendFuncSeparate(source, destination, BlendingFactor.Zero, BlendingFactor.One);

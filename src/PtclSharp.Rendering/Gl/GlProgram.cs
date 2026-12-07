@@ -12,6 +12,9 @@ public sealed partial class GlProgram
     /// <summary>Uniform block name (without the leading underscore) to binding point.</summary>
     public Dictionary<string, uint> UniformBlocks { get; } = [];
 
+    /// <summary>Storage buffer name to binding point, for the buffers the program reads.</summary>
+    public Dictionary<string, uint> StorageBlocks { get; } = [];
+
     /// <summary>Sampler uniform name to texture unit.</summary>
     public Dictionary<string, int> Samplers { get; } = [];
 
@@ -23,6 +26,9 @@ public sealed partial class GlProgram
 
     [GeneratedRegex(@"binding\s*=\s*(\d+),\s*std140\)\s*uniform\s+_?(\w+)")]
     private static partial Regex BlockRx();
+
+    [GeneratedRegex(@"binding\s*=\s*(\d+),\s*std430\)\s*buffer\s+_?(\w+)")]
+    private static partial Regex StorageRx();
 
     [GeneratedRegex(@"binding\s*=\s*(\d+)\)\s*uniform\s+(sampler\w*)\s+(\w+)\s*;")]
     private static partial Regex SamplerRx();
@@ -47,6 +53,8 @@ public sealed partial class GlProgram
 
         foreach (Match m in BlockRx().Matches(vertexSource + "\n" + fragmentSource))
             UniformBlocks[m.Groups[2].Value] = uint.Parse(m.Groups[1].Value);
+        foreach (Match m in StorageRx().Matches(vertexSource + "\n" + fragmentSource))
+            StorageBlocks[m.Groups[2].Value] = uint.Parse(m.Groups[1].Value);
         foreach (Match m in SamplerRx().Matches(fragmentSource + "\n" + vertexSource))
         {
             Samplers[m.Groups[3].Value] = int.Parse(m.Groups[1].Value);

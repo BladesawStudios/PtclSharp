@@ -16,7 +16,10 @@ internal sealed unsafe class EmitterGpu : IDisposable
     readonly GL _gl;
     readonly Dictionary<string, uint> _buffers = [];
     readonly Dictionary<GlProgram, uint> _arrays = [];
-    uint _pluginArray, _pluginBuffer;
+    uint _pluginArray, _pluginBuffer, _pointBuffer, _pointIndices;
+
+    /// <summary>The storage buffer TotK's history stripe shaders read their trail points from.</summary>
+    public const string PointBufferName = "sysEmitterPluginUnorderedAccessBuffer";
     int _capacity;
 
     public EmitterGpu(GL gl, UniformBuffers uniforms)
@@ -65,6 +68,14 @@ internal sealed unsafe class EmitterGpu : IDisposable
                 continue;
             }
             Vector4[]? source = ParticleAttributes.For(particles, name);
+            // TotK: written only by the game's emit callbacks; the dust shaders take ambient light away by x. That an unwritten one is zero is
+            // inferred from that use, not traced.
+            if (source is null && name == "sysDefaultCustomAttr")
+            {
+                _gl.DisableVertexAttribArray(location);
+                _gl.VertexAttrib4(location, 0f, 0f, 0f, 0f);
+                continue;
+            }
             if (source is null)
             {
                 warn($"{program.Label}: no data for attribute {name}");
@@ -107,11 +118,40 @@ internal sealed unsafe class EmitterGpu : IDisposable
             if (draw.Count < 3)
                 continue;
             uniforms.Upload(Plugin, draw.Block);
+            if (draw.Points)
+            {
+                DrawPoints(draw, program);
+                strips += draw.Count / 2;
+                continue;
+            }
             UploadVertices(draw);
             _gl.DrawArrays(PrimitiveType.TriangleStrip, 0, (uint)draw.Count);
             strips += draw.Count / 2;
         }
         return strips;
+    }
+
+    void DrawPoints(PluginDraw draw, GlProgram program)
+    {
+        if (!program.StorageBlocks.TryGetValue(PointBufferName, out uint binding))
+            return;
+        if (_pointBuffer == 0)
+        {
+            _pointBuffer = _gl.GenBuffer();
+            _pointIndices = _gl.GenBuffer();
+        }
+        _gl.BindBuffer(BufferTargetARB.ShaderStorageBuffer, _pointBuffer);
+        fixed (byte* bytes = draw.Bytes)
+            _gl.BufferData(BufferTargetARB.ShaderStorageBuffer, (nuint)draw.Bytes!.Length, bytes, BufferUsageARB.StreamDraw);
+        _gl.BindBufferBase(BufferTargetARB.ShaderStorageBuffer, binding, _pointBuffer);
+
+        var indices = new uint[draw.Count];
+        for (int i = 0; i < indices.Length; i++)
+            indices[i] = (uint)((i * 2) + draw.Mesh);
+        _gl.BindBuffer(BufferTargetARB.ElementArrayBuffer, _pointIndices);
+        fixed (uint* first = indices)
+            _gl.BufferData(BufferTargetARB.ElementArrayBuffer, (nuint)(indices.Length * 4), first, BufferUsageARB.StreamDraw);
+        _gl.DrawElements(PrimitiveType.TriangleStrip, (uint)draw.Count, DrawElementsType.UnsignedInt, null);
     }
 
     void UploadVertices(PluginDraw draw)

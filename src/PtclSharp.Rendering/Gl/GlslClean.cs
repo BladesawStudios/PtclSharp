@@ -75,6 +75,44 @@ public static partial class GlslClean
         return text;
     }
 
+    [GeneratedRegex(@"location\s*=\s*(\d+)\)\s*(?:(?:flat|noperspective|smooth)\s+)?out\s")]
+    private static partial Regex VertexOutput();
+
+    [GeneratedRegex(@"location\s*=\s*(\d+)\)\s*((?:(?:flat|noperspective|smooth)\s+)?)in\s+(\w+)\s+\w+\s*;")]
+    private static partial Regex FragmentInput();
+
+    [GeneratedRegex(@"\btexture\((\w+), (vec\d\([^()]*\)), ([^()]+)\)")]
+    private static partial Regex BiasedSample();
+
+    [GeneratedRegex(@"(?<=\bfma\((?:[^();]*, )?)(-?\d+)(?=[,)])")]
+    private static partial Regex IntegerInFma();
+
+    /// <summary>
+    /// A vertex stage has no derivatives, so desktop GLSL refuses a biased sample there; the bias is then the level of detail.
+    /// </summary>
+    public static string FixVertexSamples(string vertex) => BiasedSample().Replace(vertex, "textureLod($1, $2, $3)");
+
+    /// <summary>
+    /// Some programs' fragment stage reads an attribute the vertex stage never writes. The console reads (0, 0, 0, 1) there; GL refuses
+    /// to link, so the vertex stage is given the output with that value.
+    /// </summary>
+    public static string SupplyMissingOutputs(string vertex, string fragment)
+    {
+        var written = VertexOutput().Matches(vertex).Select(m => m.Groups[1].Value).ToHashSet();
+        var missing = FragmentInput().Matches(fragment).Where(m => !written.Contains(m.Groups[1].Value)).ToList();
+        int main = vertex.IndexOf("void main()", StringComparison.Ordinal);
+        int body = main < 0 ? -1 : vertex.IndexOf('{', main);
+        if (missing.Count == 0 || body < 0) return vertex;
+        string declarations = "", values = "";
+        foreach (Match m in missing)
+        {
+            string location = m.Groups[1].Value, type = m.Groups[3].Value;
+            declarations += $"layout (location = {location}) {m.Groups[2].Value}out {type} supplied_attr{location};{NL}";
+            values += $"{NL}    supplied_attr{location} = {type}({(type.EndsWith("vec4", StringComparison.Ordinal) ? "0, 0, 0, 1" : "0")});";
+        }
+        return vertex[..main] + declarations + NL + vertex[main..(body + 1)] + values + vertex[(body + 1)..];
+    }
+
     public static string Apply(string source)
     {
         var output = new List<string>();
@@ -96,6 +134,8 @@ public static partial class GlslClean
         string text = string.Join('\n', output);
         text = NegativeBinding().Replace(text, "binding = 15");
         text = FragmentStorageWrite().Replace(text, "");
+        // NVIDIA finds fma(float, int, float) ambiguous.
+        text = IntegerInFma().Replace(text, "$1.0");
         return text;
     }
 }

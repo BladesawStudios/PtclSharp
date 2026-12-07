@@ -38,6 +38,31 @@ internal static class ViewBlock
         return block;
     }
 
+    /// <summary>
+    /// TotK's block (<c>NnVfx2ViewParam</c>, 0x250 bytes), as TotK 1.2.1 fills it (0x7100a49618): view, projection, view-projection, the inverses
+    /// of view and projection, one matrix at rows 20-23 that is not decoded (left zero), the billboard matrix, the camera's back axis, the eye,
+    /// and (near, far, near*far, far-near). The rows after that are system values no decoded shader reads yet.
+    /// </summary>
+    public static Vector4[] BuildTotk(in ParticleView view)
+    {
+        Matrix4x4.Invert(view.View, out Matrix4x4 world);
+        Matrix4x4.Invert(view.Projection, out Matrix4x4 inverseProjection);
+        Matrix4x4 billboard = world;
+        billboard.Translation = Vector3.Zero;
+
+        var block = new Vector4[37];
+        StoreRows(block, 0, view.View);
+        StoreRows(block, 4, view.Projection);
+        StoreRows(block, 8, view.View * view.Projection);
+        StoreRows(block, 12, world);
+        StoreRows(block, 16, inverseProjection);
+        StoreRows(block, 24, billboard);
+        block[28] = new Vector4(world.M31, world.M32, world.M33, 0f);
+        block[29] = new Vector4(world.Translation, 0f);
+        block[30] = new Vector4(view.Near, view.Far, view.Near * view.Far, view.Far - view.Near);
+        return block;
+    }
+
     /// <summary>The scale a scene-distance texel is multiplied by in the shaders (row 18, w).</summary>
     public static float DepthScale(in ParticleView view) => -((1f / view.Near) - (1f / view.Far));
 

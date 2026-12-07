@@ -14,6 +14,7 @@ public static class EmitterResourceReaders
     public static IEmitterResourceReader For(PtclVersion version) => version switch
     {
         PtclVersion.BotW_NintendoWareVfx_4_4_0 => new BotwEmitterResourceReader(),
+        PtclVersion.TotK_NintendoWareVfx2_15_3_1 => new TotkEmitterResourceReader(),
         _ => throw new NotSupportedException($"No simulation reader for {version} yet.")
     };
 }

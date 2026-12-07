@@ -38,10 +38,11 @@ public static class ParticleEval
         return Vector3.Zero;
     }
 
-    private static float Wave(byte[] b, float time, int axis, Vector4 random)
+    private static float Wave(CurveLayout o, byte[] b, float time, int axis, Vector4 random)
     {
-        int type = b[0x9ef] >> 4;
-        float amp = F(b, 0xe0 + (axis * 4)), cycle = F(b, 0xe8 + (axis * 4)), phRnd = F(b, 0xf0 + (axis * 4)), phInit = F(b, 0xf8 + (axis * 4));
+        int type = b[o.WaveMode] >> 4;
+        int w = o.WaveParams + (axis * 4);
+        float amp = F(b, w), cycle = F(b, w + 8), phRnd = F(b, w + 0x10), phInit = F(b, w + 0x18);
         float t = ((time + phInit) / cycle) + (phRnd * random.X);
         float Fract(float x) => x - MathF.Floor(x);
         return type switch
@@ -56,61 +57,63 @@ public static class ParticleEval
     public static Vector3 Scale(EmitterResource r, Vector3 initial, Vector4 random, float life, float time)
     {
         byte[] b = r.FullData;
-        if (b.Length < 0xA88) return initial;
-        int keys = Math.Clamp(I(b, 0x70), 0, 8);
+        CurveLayout o = r.Curves;
+        if (b.Length < o.WaveMode) return initial;
+        int keys = Math.Clamp(I(b, o.ScaleKeyCount), 0, 8);
         Vector3 s = initial;
         if (keys > 1)
         {
-            float loopRate = F(b, 0x90);
-            s *= Key8(b, 0x600, keys, random.X, time, loopRate, F(b, 0xa4), life);
+            float loopRate = F(b, o.ScaleLoop);
+            s *= Key8(b, o.ScaleTable, keys, random.X, time, loopRate, F(b, o.ScaleLoopRandom), life);
         }
         else
         {
-            var k = new Vector3(F(b, 0x600), F(b, 0x604), F(b, 0x608));
+            var k = new Vector3(F(b, o.ScaleTable), F(b, o.ScaleTable + 4), F(b, o.ScaleTable + 8));
             s *= k;
         }
-        if (b[0x9ed] != 0)
+        if (b[o.WaveScaleX] != 0)
         {
-            float fx = Wave(b, time, 0, random);
-            float fy = b[0x9ee] != 0 ? Wave(b, time, 1, random) : fx;
+            float fx = Wave(o, b, time, 0, random);
+            float fy = b[o.WaveScaleY] != 0 ? Wave(o, b, time, 1, random) : fx;
             s.X *= fx; s.Y *= fy;
         }
         return s;
     }
 
-    private static Vector4 Color(EmitterResource r, int colorTable, int alphaTable, int colorCountAt, int alphaCountAt, int colorModeAt, int alphaModeAt,
-        int colorConstAt, int alphaConstAt, int colorRateAt, int alphaRateAt, int colorRandAt, int alphaRandAt,
-        Vector4 random, Vector4 emitterColor, Vector3 emitterAnimColor, float emitterAnimAlpha, float life, float time, bool useColorScale)
+    private static Vector4 Color(EmitterResource r, in CurveLayout.ColorTrack t, Vector4 random, Vector4 emitterColor, Vector3 emitterAnimColor,
+        float emitterAnimAlpha, float life, float time, bool useColorScale)
     {
         byte[] b = r.FullData;
-        Vector4 c = new(F(b, colorConstAt), F(b, colorConstAt + 4), F(b, colorConstAt + 8), F(b, alphaConstAt));
-        int cKeys = Math.Clamp(I(b, colorCountAt), 0, 8), aKeys = Math.Clamp(I(b, alphaCountAt), 0, 8);
-        if (b[colorModeAt] == 2 && cKeys > 0)
+        CurveLayout o = r.Curves;
+        Vector4 c = new(F(b, t.ColorConst), F(b, t.ColorConst + 4), F(b, t.ColorConst + 8), F(b, t.AlphaConst));
+        int cKeys = Math.Clamp(I(b, t.ColorCount), 0, 8), aKeys = Math.Clamp(I(b, t.AlphaCount), 0, 8);
+        if (b[t.ColorMode] == 2 && cKeys > 0)
         {
             int idx = Math.Min((int)(random.X * cKeys), cKeys - 1);
-            c.X = F(b, colorTable + (idx * 16)); c.Y = F(b, colorTable + (idx * 16) + 4); c.Z = F(b, colorTable + (idx * 16) + 8);
+            c.X = F(b, t.ColorTable + (idx * 16)); c.Y = F(b, t.ColorTable + (idx * 16) + 4); c.Z = F(b, t.ColorTable + (idx * 16) + 8);
         }
-        else if (b[colorModeAt] == 1 && cKeys > 0)
+        else if (b[t.ColorMode] == 1 && cKeys > 0)
         {
-            Vector3 v = Key8(b, colorTable, cKeys, random.X, time, F(b, colorRateAt), F(b, colorRandAt), life);
+            Vector3 v = Key8(b, t.ColorTable, cKeys, random.X, time, F(b, t.ColorLoop), F(b, t.ColorLoopRandom), life);
             c.X = v.X; c.Y = v.Y; c.Z = v.Z;
         }
-        if (b[alphaModeAt] == 1 && aKeys > 0)
-            c.W = Key8(b, alphaTable, aKeys, random.X, time, F(b, alphaRateAt), F(b, alphaRandAt), life).X;
-        float colorScale = useColorScale ? F(b, 0x3b0) : 1f;
+        if (b[t.AlphaMode] == 1 && aKeys > 0)
+            c.W = Key8(b, t.AlphaTable, aKeys, random.X, time, F(b, t.AlphaLoop), F(b, t.AlphaLoopRandom), life).X;
+        float colorScale = useColorScale ? F(b, o.ColorScale) : 1f;
         c.X *= emitterColor.X * emitterAnimColor.X * colorScale;
         c.Y *= emitterColor.Y * emitterAnimColor.Y * colorScale;
         c.Z *= emitterColor.Z * emitterAnimColor.Z * colorScale;
         c.W *= emitterColor.W * emitterAnimAlpha;
-        if (b[0x9ec] != 0) c.W = Math.Clamp(c.W * Wave(b, time, 0, random), 0, 1);
+        if (b[o.WaveAlpha] != 0) c.W = Math.Clamp(c.W * Wave(o, b, time, 0, random), 0, 1);
         return c;
     }
 
     public static Vector4 Color0(EmitterResource r, Vector4 random, Vector4 emitterColor, Vector3 emitterAnimColor, float emitterAnimAlpha, float life, float time)
-        => Color(r, 0x3c0, 0x440, 0x60, 0x64, 0x9a4, 0x9a6, 0x9a8, 0x9b4, 0x80, 0x84, 0x94, 0x98, random, emitterColor, emitterAnimColor, emitterAnimAlpha, life, time, true);
+        => Color(r, r.Curves.Color0, random, emitterColor, emitterAnimColor, emitterAnimAlpha, life, time, true);
 
+    /// <summary>Colour 1 without the colour scale, except in TotK, whose evaluator scales both.</summary>
     public static Vector4 Color1(EmitterResource r, Vector4 random, Vector4 emitterColor, Vector3 emitterAnimColor, float emitterAnimAlpha, float life, float time)
-        => Color(r, 0x4c0, 0x540, 0x68, 0x6c, 0x9a5, 0x9a7, 0x9b8, 0x9c4, 0x88, 0x8c, 0x9c, 0xa0, random, emitterColor, emitterAnimColor, emitterAnimAlpha, life, time, false);
+        => Color(r, r.Curves.Color1, random, emitterColor, emitterAnimColor, emitterAnimAlpha, life, time, r.Curves.ScalesColor1);
 
     /// <summary>CalculateRotationMatrix (the Euler angles; the matrix itself is built where it is used).</summary>
     public static Vector3 Rotation(EmitterResource r, Vector3 initial, Vector4 random, float time)

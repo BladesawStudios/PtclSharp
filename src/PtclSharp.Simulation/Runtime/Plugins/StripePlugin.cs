@@ -33,19 +33,26 @@ public sealed class StripePlugin : EmitterPlugin
     private readonly float _headAlpha, _tailAlpha, _dirInterpolate;
     private readonly Stripe?[] _byParticle;
     private readonly List<Stripe> _delayed = [];
+    private readonly bool _totk;
+    private readonly Vector2 _totkExtra;
 
     public StripePlugin(Emitter emitter) : base(emitter)
     {
         byte[] d = emitter.Res.Plugin!.Data;
-        _calcType = I(d, 0);
-        _emitterFollow = I(d, 4) != 0;
-        _option = I(d, 8);
-        _texturing = I(d, 0xC);
-        _numDivide = (int)F(d, 0x10);
-        _numHistory = Math.Max(2, (int)F(d, 0x14));
-        _headAlpha = F(d, 0x1C);
-        _tailAlpha = F(d, 0x20);
-        _dirInterpolate = F(d, 0x28);
+        bool totk = emitter.Res.Plugin.Totk;
+        // TotK (StripeSystem::InitializeStripeEmitter 0x710002148C): four bytes, then the floats 0xC lower than BotW's.
+        int shift = totk ? 0xC : 0;
+        _calcType = totk ? d[0] : I(d, 0);
+        _emitterFollow = (totk ? d[1] : I(d, 4)) != 0;
+        _option = totk ? d[2] : I(d, 8);
+        _texturing = totk ? d[3] : I(d, 0xC);
+        _numDivide = (int)F(d, 0x10 - shift);
+        _numHistory = Math.Max(2, (int)F(d, 0x14 - shift));
+        _headAlpha = F(d, 0x1C - shift);
+        _tailAlpha = F(d, 0x20 - shift);
+        _dirInterpolate = F(d, 0x28 - shift);
+        _totk = totk;
+        if (totk) _totkExtra = new Vector2(I(d, 0x20), F(d, 0x24));
         _byParticle = new Stripe?[emitter.Particles.Capacity];
     }
 
@@ -63,9 +70,9 @@ public sealed class StripePlugin : EmitterPlugin
         Vector4 c = second
             ? ParticleEval.Color1(Emitter.Res, random, Vector4.One, Vector3.One, 1f, life, time)
             : ParticleEval.Color0(Emitter.Res, random, Vector4.One, Vector3.One, 1f, life, time);
-        if (second)
+        if (second && !Emitter.Res.Curves.ScalesColor1)
         {
-            float scale = BitConverter.ToSingle(Emitter.Res.FullData, 0x3b0);
+            float scale = BitConverter.ToSingle(Emitter.Res.FullData, Emitter.Res.Curves.ColorScale);
             c.X *= scale; c.Y *= scale; c.Z *= scale;
         }
         return c;
@@ -176,7 +183,8 @@ public sealed class StripePlugin : EmitterPlugin
     {
         int count = s.History.Count;
         if (count <= 2) { s.RenderVertexCount = 0; return; }
-        float scaleFade = Emitter.CurrentScaleFadeValue();
+        // TotK writes the width as it is; BotW fades it here.
+        float scaleFade = _totk ? 1f : Emitter.CurrentScaleFadeValue();
         int div = _numDivide;
         int drawCount = count + ((count - 1) * div);
         if (s.Vertices.Length < drawCount * 2) s.Vertices = new PluginVertex[drawCount * 2];
@@ -205,6 +213,11 @@ public sealed class StripePlugin : EmitterPlugin
             }
             float w = h.Scale * scaleFade;
             float v = index * invTex;
+            if (_totk)
+            {
+                s.Vertices[index] = new PluginVertex { Pos = new Vector4(pos, w), Dir = new Vector4(dir, v), Emat = new Vector4(emat, 0) };
+                continue;
+            }
             s.Vertices[index * 2] = new PluginVertex { Pos = new Vector4(pos, w), Dir = new Vector4(dir, v), Emat = new Vector4(emat, index) };
             s.Vertices[(index * 2) + 1] = new PluginVertex { Pos = new Vector4(pos, -w), Dir = new Vector4(dir, v), Emat = new Vector4(emat, index) };
         }
@@ -213,13 +226,16 @@ public sealed class StripePlugin : EmitterPlugin
 
     private byte[] Block(Stripe s, int meshType)
     {
-        var v = new Vector4[6];
+        // TotK (DrawParticleStripe 0x7100029554): [4].z is the stripe's slot in a shared point buffer (each draw has its own here, so 0),
+        // [5].w the points a slot holds, [6] a per-particle vector the stripe shaders seen so far do not read.
+        var v = new Vector4[_totk ? 7 : 6];
         v[0] = s.Random;
-        v[1] = new Vector4(_headAlpha, _tailAlpha, 0, 0);
+        v[1] = new Vector4(_headAlpha, _tailAlpha, _totkExtra.X, _totkExtra.Y);
         v[2] = s.Color0;
         v[3] = s.Color1;
         v[4] = new Vector4(s.Time, s.History.Count + (_numDivide * (s.History.Count - 1)), meshType, s.Life);
-        v[5] = new Vector4(s.HeadPos, 0);
+        v[5] = new Vector4(s.HeadPos, _totk ? _numHistory + (_numDivide * (_numHistory - 1)) : 0);
+        if (_totk) v[4].Z = 0;
         return MemoryMarshal.AsBytes(v.AsSpan()).ToArray();
     }
 
@@ -230,6 +246,13 @@ public sealed class StripePlugin : EmitterPlugin
         foreach (Stripe s in all)
         {
             if (s.RenderVertexCount == 0) continue;
+            if (_totk)
+            {
+                byte[] points = MemoryMarshal.AsBytes(s.Vertices.AsSpan(0, s.RenderVertexCount / 2)).ToArray();
+                for (int mesh = 0; mesh <= (_option == 1 ? 1 : 0); mesh++)
+                    draws.Add(new PluginDraw { Bytes = points, Points = true, Mesh = mesh, Count = s.RenderVertexCount, Block = Block(s, mesh) });
+                continue;
+            }
             draws.Add(new PluginDraw { Vertices = s.Vertices, Count = s.RenderVertexCount, Block = Block(s, 0) });
             if (_option == 1) draws.Add(new PluginDraw { Vertices = s.Vertices, Count = s.RenderVertexCount, Block = Block(s, 1) });
         }

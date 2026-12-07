@@ -20,6 +20,13 @@ public sealed class PluginDraw
     /// <summary>Raw vertex bytes for plugins with a wider vertex (super stripe: five vec4); used instead of <see cref="Vertices"/> when set.</summary>
     public byte[]? Bytes;
     public int Stride = 48;
+    /// <summary>
+    /// TotK's history stripes: <see cref="Bytes"/> holds one record per trail point for the shader's storage buffer, and the strip is
+    /// indexed, vertex id = 4 * point + 2 * side + mesh.
+    /// </summary>
+    public bool Points;
+    /// <summary>With <see cref="Points"/>: bit 0 of every vertex id, 1 for the second ribbon of a crossed pair.</summary>
+    public int Mesh;
     public int Offset;
     public int Count;
     public byte[] Block = new byte[96];

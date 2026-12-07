@@ -1,4 +1,5 @@
 // PtclMeshDump <effect.sesetlist> <Bootup.pack> <out.pmesh>
+// PtclMeshDump <effect.esetb.byml.zs> <TexToGo> <out.pmesh>     (TotK: every file carries the models it uses)
 //
 // Writes the draw meshes (G3D models) and volume primitives an effect file's emitters use, in a flat binary the viewer reads without
 // BfresLibrary (the viewer's shader decompiler brings a different BfresLibrary build, so the two cannot share a process).
@@ -16,22 +17,36 @@ using PtclSharp.Simulation.Resources;
 
 if (args.Length < 3) { Console.Error.WriteLine("usage: PtclMeshDump <effect.sesetlist> <Bootup.pack> <out.pmesh>"); return 1; }
 
-PtclFile file = PtclFile.ReadSesetlist(File.ReadAllBytes(args[0]));
+bool totk = args[0].EndsWith(".esetb.byml.zs", StringComparison.OrdinalIgnoreCase);
+PtclFile file;
+if (totk)
+{
+    string pack = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[0]))!, "..", "Pack", "ZsDic.pack.zs");
+    file = PtclFile.ReadEsetb(File.ReadAllBytes(args[0]), Sarc(PtclFile.DecompressZstd(File.ReadAllBytes(pack)), "zs.zsdic"));
+}
+else
+    file = PtclFile.ReadSesetlist(File.ReadAllBytes(args[0]));
 PtclFile? resident = null;
-if (File.Exists(args[1]))
+if (!totk && File.Exists(args[1]))
 {
     byte[]? bytes = Sarc(File.ReadAllBytes(args[1]), "Effect/GameResident.sesetlist");
     if (bytes is not null) resident = PtclFile.ReadSesetlist(bytes);
 }
-var catalog = new BotwModelCatalog(file, resident);
+BotwModelCatalog? catalog = totk ? null : new BotwModelCatalog(file, resident);
+G3dContent? embedded = totk ? G3dContent.Read(file) : null;
+PrimitiveContent? primitives = totk ? PrimitiveContent.Read(file) : null;
 
 var reader = EmitterResourceReaders.For(file.Version);
-var models = new Dictionary<ulong, BotwModelLocation>();
+var models = new Dictionary<ulong, (G3dContent Content, int Index)>();
 var prims = new HashSet<ulong>();
 foreach (VfxbEmitterSet set in file.Vfxb.EmitterSets)
     foreach (EmitterResource e in reader.ReadSet(file.Vfxb, set).AllEmitters)
     {
-        if (e.G3dPrimitiveId != ulong.MaxValue && catalog.Find((uint)e.G3dPrimitiveId) is { } loc) models[e.G3dPrimitiveId] = loc;
+        if (e.G3dPrimitiveId != ulong.MaxValue)
+        {
+            if (embedded?.Find((uint)e.G3dPrimitiveId) is { } entry) models[e.G3dPrimitiveId] = (embedded, entry.Index);
+            else if (catalog?.Find((uint)e.G3dPrimitiveId) is { } loc) models[e.G3dPrimitiveId] = (loc.Content, loc.Entry.Index);
+        }
         if (e.VolumePrimitiveId != ulong.MaxValue) prims.Add(e.VolumePrimitiveId);
     }
 
@@ -48,7 +63,7 @@ foreach (var (id, loc) in models)
     try
     {
         ResFile fres = loc.Content.Open();
-        Model model = fres.Models[loc.Entry.Index];
+        Model model = fres.Models[loc.Index];
         Shape shape = model.Shapes[0];
         VertexBufferHelper helper = new(model.VertexBuffers[shape.VertexBufferIndex], Syroot.BinaryData.ByteOrder.LittleEndian);
         Mesh mesh = shape.Meshes[0];
@@ -75,8 +90,8 @@ foreach (var (id, loc) in models)
 uint primCount = 0;
 foreach (ulong id in prims)
 {
-    if (catalog.FindPrimitive(id) is not { } found) continue;
-    byte[] node = found.Node; // header (0x20) + data
+    byte[]? node = totk ? primitives!.Find(id)?.Node : catalog!.FindPrimitive(id)?.Node; // header (0x20) + data
+    if (node is null) continue;
     int data = 0x20;
     int vtx = BitConverter.ToInt32(node, data + 8);
     int posOff = BitConverter.ToInt32(node, data + 0x3c), nrmOff = BitConverter.ToInt32(node, data + 0x40);

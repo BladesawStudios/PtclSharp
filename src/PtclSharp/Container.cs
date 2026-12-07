@@ -61,6 +61,13 @@ public sealed class PtclFile
             []);
     }
 
+    /// <summary>A zstd frame that needs no dictionary, such as TotK's Pack/ZsDic.pack.zs.</summary>
+    public static byte[] DecompressZstd(ReadOnlySpan<byte> bytes)
+    {
+        using var decompressor = new Decompressor();
+        return decompressor.Unwrap(bytes).ToArray();
+    }
+
     public static PtclFile ReadEsetb(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> zstdDictionary)
     {
         using var decompressor = new Decompressor();

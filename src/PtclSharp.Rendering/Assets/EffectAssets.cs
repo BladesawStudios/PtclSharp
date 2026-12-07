@@ -1,8 +1,8 @@
-using EffectLibraryTest;
+using BfShaderSharp.Bnsh;
+using BfShaderSharp.Decompile;
 using PtclSharp.Rendering.Gl;
 using PtclSharp.Rendering.Lighting;
 using PtclSharp.Simulation.Resources;
-using ShaderLibrary;
 using Silk.NET.OpenGL;
 
 namespace PtclSharp.Rendering.Assets;
@@ -46,12 +46,12 @@ public sealed class EffectAssets
 
     public TextureCatalog Textures { get; }
 
-    public int VariationCount => _shaders?.Variations.Count ?? 0;
+    public int VariationCount => _shaders?.VariationCount ?? 0;
 
     /// <summary>The program for a shader variation index, or null (with a message) when it cannot be built.</summary>
     public GlProgram? GetProgram(int variation)
     {
-        if (variation < 0 || _shaders is null || variation >= _shaders.Variations.Count)
+        if (variation < 0 || _shaders is null || variation >= _shaders.VariationCount)
             return null;
         if (_programs.TryGetValue(variation, out GlProgram? known))
             return known;
@@ -67,12 +67,15 @@ public sealed class EffectAssets
 
     GlProgram Build(int variation)
     {
-        var binary = _shaders!.Variations[variation].BinaryProgram;
-        if (binary.VertexShader?.ByteCode is null || binary.FragmentShader?.ByteCode is null)
+        ShaderProgramBinary binary = _shaders!.Variation(variation).Program;
+        if (binary.Code(ShaderStage.Vertex) is not { } vertexCode || binary.Code(ShaderStage.Fragment) is not { } fragmentCode)
             throw new InvalidOperationException("variation has no vertex/fragment stage");
 
-        string vertex = EffectDebug.DebugVertex(GlslClean.Apply(ShaderExtract.GetCode(binary.VertexShader, binary.VertexShaderReflection)));
-        string fragment = GlslClean.Apply(ShaderExtract.GetCode(binary.FragmentShader, binary.FragmentShaderReflection));
+        string vertex = EffectDebug.DebugVertex(GlslClean.Apply(ReflectedGlsl.Extract(vertexCode, binary.Reflection(ShaderStage.Vertex))));
+        string fragment = GlslClean.Apply(ReflectedGlsl.Extract(fragmentCode, binary.Reflection(ShaderStage.Fragment)));
+        vertex = NameStorageBuffers(vertex, binary.Reflection(ShaderStage.Vertex), "vp_s");
+        fragment = NameStorageBuffers(fragment, binary.Reflection(ShaderStage.Fragment), "fp_s");
+        vertex = GlslClean.SupplyMissingOutputs(GlslClean.FixVertexSamples(vertex), fragment);
         fragment = GlslClean.ForwardizeGBuffer(fragment, GlslClean.SunInViewSpace(_environment.SunDirection));
         fragment = EffectDebug.DebugFragment(fragment);
 
@@ -85,12 +88,34 @@ public sealed class EffectAssets
         return new GlProgram(_gl, vertex, fragment, $"{Name}#{variation}");
     }
 
+    // The decompiler numbers storage buffers in descriptor order, which is the order of their reflected slots; give them their names back.
+    static string NameStorageBuffers(string glsl, StageReflection? reflection, string prefix)
+    {
+        if (reflection is not { } r)
+            return glsl;
+        string[] names = Enumerable.Range(0, r.StorageBuffers.Count)
+            .OrderBy(r.StorageBufferSlot).Select(r.StorageBuffers.Key).ToArray();
+        for (int i = 0; i < names.Length; i++)
+            glsl = glsl.Replace($"buffer _{prefix}{i}\n", $"buffer _{names[i]}\n").Replace($"buffer _{prefix}{i}\r\n", $"buffer _{names[i]}\r\n");
+        return glsl;
+    }
+
+    static bool IsBnsh(PtclFile file, int at) => at >= 0 && at + 4 <= file.Vfxb.Data.Length && file.Vfxb.Data.AsSpan(at, 4).SequenceEqual("BNSH"u8);
+
     BnshFile? OpenShaderArchive(PtclFile file)
     {
         VfxbNode? node = file.Vfxb.Roots.FirstOrDefault(root => root.Kind == "GRSN");
-        if (node?.DataOffset is not int at || at + 4 > file.Vfxb.Data.Length || !file.Vfxb.Data.AsSpan(at, 4).SequenceEqual("BNSH"u8))
-            return null;
-        try { return new BnshFile(new MemoryStream(file.Vfxb.Data, at, file.Vfxb.Data.Length - at)); }
+        if (node?.DataOffset is not int at || !IsBnsh(file, at))
+        {
+            // TotK pads the archive to the next 4 KB boundary of the file.
+            at = node?.DataOffset is int offset ? (offset + 0xFFF) & ~0xFFF : -1;
+            if (!IsBnsh(file, at))
+            {
+                Messages.Add("shader archive: no BNSH at the GRSN node");
+                return null;
+            }
+        }
+        try { return BnshFile.Read(file.Vfxb.Data.AsMemory(at)); }
         catch (Exception e)
         {
             Messages.Add($"shader archive: {e.Message}");

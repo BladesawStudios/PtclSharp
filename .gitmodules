@@ -19,3 +19,6 @@
 [submodule "lib/ShaderLibrary"]
 	path = lib/ShaderLibrary
 	url = https://github.com/BladesawStudios/ShaderLibrary.git
+[submodule "lib/BfShaderSharp"]
+	path = lib/BfShaderSharp
+	url = https://github.com/BladesawStudios/BfShaderSharp

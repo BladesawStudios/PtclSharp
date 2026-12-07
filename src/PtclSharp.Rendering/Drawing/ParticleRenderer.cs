@@ -23,7 +23,7 @@ public sealed unsafe class ParticleRenderer : IDisposable
     readonly UniformBuffers _uniforms;
     readonly SamplerBinder _samplers;
     readonly SceneInputs _scene;
-    readonly uint _viewBuffer, _supportBuffer, _fallbackBuffer;
+    readonly uint _viewBuffer, _totkViewBuffer, _supportBuffer, _fallbackBuffer, _sceneShadingBuffer;
     readonly Dictionary<Emitter, EmitterGpu> _gpu = [];
     readonly HashSet<string> _warned = [];
     ParticleView _view;
@@ -40,8 +40,10 @@ public sealed unsafe class ParticleRenderer : IDisposable
         _samplers = new SamplerBinder(gl, Textures);
         _scene = new SceneInputs(gl);
         _viewBuffer = _uniforms.Create();
+        _totkViewBuffer = _uniforms.Create();
         _supportBuffer = _uniforms.Create();
         _fallbackBuffer = _uniforms.Create();
+        _sceneShadingBuffer = _uniforms.Create();
         FillConstantBuffers();
     }
 
@@ -66,6 +68,8 @@ public sealed unsafe class ParticleRenderer : IDisposable
         DrawCalls = ParticlesDrawn = 0;
         _sceneDepth = _scene.PrepareDepth(view) ?? Textures.White;
         _uniforms.Upload(_viewBuffer, MemoryMarshal.AsBytes(ViewBlock.Build(view, out _eye, out _billboard).AsSpan()));
+        _uniforms.Upload(_totkViewBuffer, MemoryMarshal.AsBytes(ViewBlock.BuildTotk(view).AsSpan()));
+        _uniforms.Upload(_sceneShadingBuffer, Environment.BuildSceneShadingInfo());
         _gl.ClipControl(ClipControlOrigin.UpperLeft, ClipControlDepth.NegativeOneToOne);
     }
 
@@ -102,7 +106,7 @@ public sealed unsafe class ParticleRenderer : IDisposable
             return;
 
         EmitterGpu gpu = GpuFor(emitter, resource);
-        UploadBlocks(emitter, gpu);
+        UploadBlocks(emitter, gpu, program.UniformBlocks.ContainsKey("NnVfx2ViewParam"));
         RenderStates.Apply(_gl, resource.Render);
         _gl.UseProgram(program.Handle);
         BindBlocks(program, gpu);
@@ -155,15 +159,19 @@ public sealed unsafe class ParticleRenderer : IDisposable
         return _gpu[emitter] = gpu;
     }
 
-    void UploadBlocks(Emitter emitter, EmitterGpu gpu)
+    void UploadBlocks(Emitter emitter, EmitterGpu gpu, bool totk)
     {
         _uniforms.Upload(gpu.Dynamic, emitter.DynamicBlock);
         for (int i = 0; i < gpu.Game.Length; i++)
-            _uniforms.Upload(gpu.Game[i], Environment.BuildBlock(i));
+            _uniforms.Upload(gpu.Game[i], totk ? Environment.BuildTotkBlock(i, (int)emitter.Res.DrawPath) : Environment.BuildBlock(i));
     }
 
     void BindBlocks(GlProgram program, EmitterGpu gpu)
     {
+        // The trail-point buffer is bound per draw by EmitterGpu.DrawPlugin; SceneShadingInfo is the other one TotK's particle programs read.
+        foreach (var (name, binding) in program.StorageBlocks)
+            if (name != EmitterGpu.PointBufferName)
+                _gl.BindBufferBase(BufferTargetARB.ShaderStorageBuffer, binding, _sceneShadingBuffer);
         foreach (var (name, binding) in program.UniformBlocks)
         {
             uint buffer = name switch
@@ -171,7 +179,8 @@ public sealed unsafe class ParticleRenderer : IDisposable
                 "support_buffer" => _supportBuffer,
                 "sysViewUniformBlock" => _viewBuffer,
                 "sysEmitterStaticUniformBlock" => gpu.Static,
-                "sysEmitterDynamicUniformBlock" => gpu.Dynamic,
+                "NnVfx2ViewParam" => _totkViewBuffer,
+                "sysEmitterDynamicUniformBlock" or "NnVfx2EmitterDynamicParam" => gpu.Dynamic,
                 "sysCustomShaderReservedUniformBlockParam" => gpu.Reserved,
                 "sysEmitterPluginUniformBlock" => gpu.Plugin,
                 _ when name.StartsWith("sysCustomShaderUniformBlock", StringComparison.Ordinal) => gpu.Game[Math.Clamp(name[^1] - '0', 0, 3)],
@@ -224,7 +233,7 @@ public sealed unsafe class ParticleRenderer : IDisposable
         foreach (EmitterGpu gpu in _gpu.Values)
             gpu.Dispose();
         _gpu.Clear();
-        foreach (uint buffer in new[] { _viewBuffer, _supportBuffer, _fallbackBuffer })
+        foreach (uint buffer in new[] { _viewBuffer, _totkViewBuffer, _supportBuffer, _fallbackBuffer, _sceneShadingBuffer })
             _gl.DeleteBuffer(buffer);
         _samplers.Dispose();
         _scene.Dispose();

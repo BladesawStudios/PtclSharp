@@ -27,7 +27,13 @@ public sealed class TextureSlot
 }
 
 /// <summary>The plugin chunk (EP01..EP04) of an emitter, raw payload kept for the stripe/area-loop systems.</summary>
-public sealed class PluginResource { public int Type; public byte[] Data = []; }
+public sealed class PluginResource
+{
+    public int Type;
+    public byte[] Data = [];
+    /// <summary>TotK packs the integer switches into bytes and drops the padding, so every parameter sits elsewhere than in BotW.</summary>
+    public bool Totk;
+}
 
 /// <summary>
 /// A game-neutral view of one EMTR: everything the CPU simulation needs, plus the static uniform block that the particle shaders
@@ -117,6 +123,10 @@ public sealed class EmitterResource
     public bool IsUseField => FieldGpuNoise is not null || FieldRandomSimple is not null || FieldMagnet is not null || FieldSpin is not null
         || FieldCollision is not null || FieldConvergence is not null || FieldPosAdd is not null || FieldCurlNoise is not null || HasCustomField;
     public PluginResource? Plugin;
+    public CurveLayout Curves = CurveLayout.Botw;
+    public bool IsTotk;
+    /// <summary>TotK's fade curves: 1 linear, 2 square, 3 fourth power.</summary>
+    public int FadeInCurve, FadeOutCurve;
 
     // --- shading ---
     public float AirRegist = 1;
