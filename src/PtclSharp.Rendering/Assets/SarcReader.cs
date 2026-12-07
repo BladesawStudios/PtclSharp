@@ -4,7 +4,7 @@ using System.Text;
 namespace PtclSharp.Rendering.Assets;
 
 /// <summary>Reads one file out of a SARC archive (the game's resident resource pack).</summary>
-internal static class SarcReader
+public static class SarcReader
 {
     /// <summary>The bytes of <paramref name="path"/> inside <paramref name="sarc"/>, or null when it is not there.</summary>
     public static byte[]? Extract(byte[] sarc, string path)

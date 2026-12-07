@@ -115,9 +115,12 @@ public sealed unsafe class ViewerApp
         _bloomSettings.Threshold = _opt.BloomThreshold;
 
         string effectDir = Path.Combine(_opt.RomRoot, "Effect");
-        _files = Directory.Exists(effectDir)
-            ? Directory.GetFiles(effectDir, "*.sesetlist").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.OrdinalIgnoreCase).ToArray()!
-            : [];
+        // BotW names its effect files <name>.sesetlist, TotK <name>.Product.110.esetb.byml.zs (a few are <name>.Nin_NX_NVN...).
+        _files = !Directory.Exists(effectDir) ? []
+            : IsTotk
+                ? Directory.GetFiles(effectDir, "*.esetb.byml.zs").Select(p => Path.GetFileName(p)[..^".esetb.byml.zs".Length])
+                    .Order(StringComparer.OrdinalIgnoreCase).ToArray()
+                : Directory.GetFiles(effectDir, "*.sesetlist").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.OrdinalIgnoreCase).ToArray()!;
 
         if (_opt.ShotPath is null)
         {
@@ -153,10 +156,12 @@ public sealed unsafe class ViewerApp
     {
         try
         {
-            string path = Path.Combine(_opt.RomRoot, "Effect", name + ".sesetlist");
-            PtclFile file = PtclFile.ReadSesetlist(File.ReadAllBytes(path));
+            string path = IsTotk ? TotkEffectPath(name) : Path.Combine(_opt.RomRoot, "Effect", name + ".sesetlist");
+            PtclFile file = IsTotk
+                ? PtclFile.ReadEsetb(File.ReadAllBytes(path), ZsDictionary())
+                : PtclFile.ReadSesetlist(File.ReadAllBytes(path));
             _system.KillAll();
-            _assets = _renderer.LoadEffect(name, file, Path.Combine(_opt.RomRoot, "Pack", "Bootup.pack"), path);
+            _assets = _renderer.LoadEffect(name, file, IsTotk ? Path.Combine(_opt.RomRoot, "TexToGo") : Path.Combine(_opt.RomRoot, "Pack", "Bootup.pack"), path);
             _system.Primitives = id => _assets.Meshes.Primitive(id);
             int index = setName is null ? 0 : Math.Max(0, _assets.Sets.ToList().FindIndex(s => s.Name.Equals(setName, StringComparison.OrdinalIgnoreCase)));
             if (setName is not null && int.TryParse(setName, out int n) && n < _assets.Sets.Count) index = n;
@@ -169,6 +174,27 @@ public sealed unsafe class ViewerApp
             Console.Error.WriteLine(e);
             _exitCode = 2;
         }
+    }
+
+    private bool IsTotk => Directory.Exists(Path.Combine(_opt.RomRoot, "TexToGo"));
+
+    private string TotkEffectPath(string name)
+    {
+        string directory = Path.Combine(_opt.RomRoot, "Effect");
+        foreach (string suffix in new[] { ".esetb.byml.zs", ".Product.110.esetb.byml.zs", ".Nin_NX_NVN.esetb.byml.zs" })
+            if (File.Exists(Path.Combine(directory, name + suffix)))
+                return Path.Combine(directory, name + suffix);
+        throw new FileNotFoundException($"no TotK effect file for {name} in {directory}");
+    }
+
+    private byte[]? _zsDictionary;
+
+    // TotK compresses its effect files against zs.zsdic, which ships inside Pack/ZsDic.pack.zs.
+    private byte[] ZsDictionary()
+    {
+        if (_zsDictionary is not null) return _zsDictionary;
+        byte[] pack = PtclFile.DecompressZstd(File.ReadAllBytes(Path.Combine(_opt.RomRoot, "Pack", "ZsDic.pack.zs")));
+        return _zsDictionary = SarcReader.Extract(pack, "zs.zsdic") ?? throw new InvalidDataException("zs.zsdic is not in ZsDic.pack.zs");
     }
 
     private void Spawn(int index)

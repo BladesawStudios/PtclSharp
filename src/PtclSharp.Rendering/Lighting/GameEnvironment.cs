@@ -39,6 +39,41 @@ public sealed class GameEnvironment
         return MemoryMarshal.AsBytes(rows.AsSpan()).ToArray();
     }
 
+    // TotK. Its blocks are filled by GameEffectModule (0x7100758844 for block 1, CallbackRenderStateSet_Basic2 for block 2). What is set here is
+    // what those functions write in clear weather with no cloud shadow; the colours stand in for values the game computes from its live scene.
+
+    /// <summary>TotK's custom shader block 1 (0x3E0 bytes) or block 2 (0xD0 bytes) for an emitter on <paramref name="drawPath"/>.</summary>
+    public byte[] BuildTotkBlock(int index, int drawPath)
+    {
+        if (index == 2)
+        {
+            float[] emitter = new float[0xD0 / 4];
+            emitter[0] = drawPath is 0x11 or 0x12 ? 1f : 0f;
+            return MemoryMarshal.AsBytes(emitter.AsSpan()).ToArray();
+        }
+        float[] rows = new float[0x3E0 / 4];
+        if (index == 1)
+        {
+            Row(rows, 1, 0f, 1f, 0f, 1f);       // x: ambient cube mip, w: ambient cube scale
+            // Row 49 x switches the cloud shadow on; left 0.
+            Row(rows, 51, 1f, 0f, 1f, 0f);      // x is divided by even with the cloud shadow off
+            Row(rows, 58, 1f, 1f, 1f, 1f);      // weather tint
+        }
+        return MemoryMarshal.AsBytes(rows.AsSpan()).ToArray();
+    }
+
+    /// <summary>
+    /// TotK's <c>SceneShadingInfo</c> storage buffer. The particle vertex shaders light a particle between the colours at vec4 11 (facing away
+    /// from the sun) and vec4 12 (facing it).
+    /// </summary>
+    public byte[] BuildSceneShadingInfo()
+    {
+        float[] rows = new float[4 * 64];
+        Row(rows, 11, Ambient.X, Ambient.Y, Ambient.Z, 1f);
+        Row(rows, 12, SunColor.X, SunColor.Y, SunColor.Z, 1f);
+        return MemoryMarshal.AsBytes(rows.AsSpan()).ToArray();
+    }
+
     static void Row(float[] rows, int row, float x, float y, float z, float w)
     {
         rows[row * 4] = x;

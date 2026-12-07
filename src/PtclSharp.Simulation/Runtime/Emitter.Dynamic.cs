@@ -6,8 +6,8 @@ namespace PtclSharp.Simulation.Runtime;
 
 public sealed partial class Emitter
 {
-    /// <summary>Size of the per-frame dynamic block (sysEmitterDynamicUniformBlock): 12 vec4.</summary>
-    public const int DynamicBlockSize = 12 * 16;
+    /// <summary>Size of the per-frame dynamic block: 12 vec4 in BotW (sysEmitterDynamicUniformBlock), 22 in TotK (NnVfx2EmitterDynamicParam).</summary>
+    public const int DynamicBlockSize = 22 * 16;
 
     /// <summary>The block as of the last Calculate (the engine builds it just before the emitter clock advances).</summary>
     public readonly byte[] DynamicBlock = new byte[DynamicBlockSize];
@@ -31,9 +31,12 @@ public sealed partial class Emitter
         v[0] = color0;
         v[1] = color1;
 
-        float alpha = setColor.W * CurrentAlphaFadeValue();
+        // TotK keeps the fade-in out of [3].x and hands both fades to the shader in [13] (0x710001182C).
+        float fadeIn = Res.IsTotk ? FadeCurve(Res.FadeInCurve, FadeInValue) : 1f;
+        float fadeOut = Res.IsTotk ? FadeCurve(Res.FadeOutCurve, FadeOutValue) : 1f;
+        float alpha = setColor.W * (Res.IsTotk ? fadeOut : CurrentAlphaFadeValue());
         if (((Res.InheritAlpha0 && Res.InheritAlpha0EachFrame) || (Res.InheritAlpha1 && Res.InheritAlpha1EachFrame)) && ParentEmitter is not null)
-            alpha *= ParentEmitter.CurrentAlphaFadeValue();
+            alpha *= Res.IsTotk ? FadeCurve(ParentEmitter.Res.FadeOutCurve, ParentEmitter.FadeOutValue) : ParentEmitter.CurrentAlphaFadeValue();
         float fScale = CurrentScaleFadeValue();
 
         float frameRate = FrameRate;
@@ -44,6 +47,15 @@ public sealed partial class Emitter
 
         WriteMatrix(v, 4, MatrixSrt);
         WriteMatrix(v, 8, MatrixRt);
+
+        // [12] is a vector of the emitter set's and [14..21] two more matrices; no particle program looked at so far reads them.
+        if (Res.IsTotk) v[13] = new Vector4(0f, fadeIn, fadeOut, 0f);
+    }
+
+    private static float FadeCurve(int curve, float value)
+    {
+        if (curve == 0 || value is < 0f or >= 1f) return 1f;
+        return curve switch { 2 => value * value, 3 => value * value * value * value, _ => value };
     }
 
     /// <summary>Matrix4x3 transposed to a 3x4 plus (0,0,0,1): row i holds component i of every axis.</summary>

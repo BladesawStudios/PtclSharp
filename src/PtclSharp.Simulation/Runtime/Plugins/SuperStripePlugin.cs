@@ -30,6 +30,8 @@ public sealed class SuperStripePlugin : EmitterPlugin
         public Vector4 Random, Color0 = Vector4.One, Color1 = Vector4.One;
         public Vector3 HeadPos;
         public SuperStripeVertex[] Vertices = [];
+        /// <summary>TotK's second set of texture coordinates (texture slots 3 to 5), one per point.</summary>
+        public Vector3[] Tex2 = [];
         public int RenderVertexCount;
     }
 
@@ -37,25 +39,40 @@ public sealed class SuperStripePlugin : EmitterPlugin
     private readonly bool _emitterFollow;
     private readonly float _headAlpha, _tailAlpha, _airResist, _vecRegulation, _vecInitSpeed;
     private readonly Vector3 _acceleration, _initVecCycle;
+    private readonly bool _totk;
+    private readonly int _tex3, _tex4, _tex5, _totkMode;
+    private readonly Vector2 _totkExtra;
+    private readonly float _totkModeValue;
     private readonly Stripe?[] _byParticle;
     private readonly List<Stripe> _delayed = [];
 
     public SuperStripePlugin(Emitter emitter) : base(emitter)
     {
         byte[] d = emitter.Res.Plugin!.Data;
-        _calcType = I(d, 0);
-        _emitterFollow = I(d, 4) != 0;
-        _option = I(d, 8);
-        _tex0 = I(d, 0xC); _tex1 = I(d, 0x10); _tex2 = I(d, 0x14);
-        _numHistory = Math.Max(2, (int)F(d, 0x18));
-        _headAlpha = F(d, 0x20); _tailAlpha = F(d, 0x24);
-        _numDivide = I(d, 0x28);
-        _airResist = F(d, 0x34);
-        _acceleration = new Vector3(F(d, 0x38), F(d, 0x3C), F(d, 0x40));
-        _vecRegulation = F(d, 0x44);
-        _vecInitSpeed = F(d, 0x48);
-        _initVecCycle = new Vector3(F(d, 0x4C), F(d, 0x50), F(d, 0x54));
-        _uvMapType = I(d, 0x58);
+        bool totk = emitter.Res.Plugin.Totk;
+        // TotK (SuperStripeSystem::UpdateHistory 0x71000246F0): six bytes, then the values 0xC lower than BotW's.
+        int shift = totk ? 0xC : 0;
+        _calcType = totk ? d[0] : I(d, 0);
+        _emitterFollow = (totk ? d[1] : I(d, 4)) != 0;
+        _option = totk ? d[2] : I(d, 8);
+        _tex0 = totk ? d[3] : I(d, 0xC); _tex1 = totk ? d[4] : I(d, 0x10); _tex2 = totk ? d[5] : I(d, 0x14);
+        _numHistory = Math.Max(2, (int)F(d, 0x18 - shift));
+        _headAlpha = F(d, 0x20 - shift); _tailAlpha = F(d, 0x24 - shift);
+        _numDivide = I(d, 0x28 - shift);
+        _airResist = F(d, 0x34 - shift);
+        _acceleration = new Vector3(F(d, 0x38 - shift), F(d, 0x3C - shift), F(d, 0x40 - shift));
+        _vecRegulation = F(d, 0x44 - shift);
+        _vecInitSpeed = F(d, 0x48 - shift);
+        _initVecCycle = new Vector3(F(d, 0x4C - shift), F(d, 0x50 - shift), F(d, 0x54 - shift));
+        _uvMapType = I(d, 0x58 - shift);
+        _totk = totk;
+        if (totk)
+        {
+            _tex3 = d[6]; _tex4 = d[7]; _tex5 = d[8];
+            _totkExtra = new Vector2(F(d, 0x50), F(d, 0x54));
+            _totkMode = I(d, 0x58);
+            _totkModeValue = F(d, 0x5C);
+        }
         _byParticle = new Stripe?[emitter.Particles.Capacity];
     }
 
@@ -69,7 +86,7 @@ public sealed class SuperStripePlugin : EmitterPlugin
         Vector4 random = Emitter.Particles.Random[index];
         Vector4 c = second ? ParticleEval.Color1(Emitter.Res, random, Vector4.One, Vector3.One, 1f, life, time)
             : ParticleEval.Color0(Emitter.Res, random, Vector4.One, Vector3.One, 1f, life, time);
-        if (second) { float s = BitConverter.ToSingle(Emitter.Res.FullData, 0x3b0); c.X *= s; c.Y *= s; c.Z *= s; }
+        if (second && !Emitter.Res.Curves.ScalesColor1) { float s = BitConverter.ToSingle(Emitter.Res.FullData, Emitter.Res.Curves.ColorScale); c.X *= s; c.Y *= s; c.Z *= s; }
         return c;
     }
 
@@ -315,14 +332,18 @@ public sealed class SuperStripePlugin : EmitterPlugin
     }
 
     private Vector3 TextureUv(Stripe s, int index, int vertexCount, int maxVertexCount, float indexOffset, float delta, Vector3 prevTex, float invLength)
+        => TextureUv(s, (_tex0, _tex1, _tex2), index, vertexCount, maxVertexCount, indexOffset, delta, prevTex, invLength);
+
+    private Vector3 TextureUv(Stripe s, (int A, int B, int C) option, int index, int vertexCount, int maxVertexCount, float indexOffset,
+        float delta, Vector3 prevTex, float invLength)
     {
         if (_uvMapType == 0)
-            return new Vector3(TextureOffsetUniform(_tex0, index, vertexCount, maxVertexCount, indexOffset),
-                TextureOffsetUniform(_tex1, index, vertexCount, maxVertexCount, indexOffset),
-                TextureOffsetUniform(_tex2, index, vertexCount, maxVertexCount, indexOffset));
-        return new Vector3(TextureOffsetDistance(_tex0, index, prevTex.X, delta, s.Journey, invLength),
-            TextureOffsetDistance(_tex1, index, prevTex.Y, delta, s.Journey, invLength),
-            TextureOffsetDistance(_tex2, index, prevTex.Z, delta, s.Journey, invLength));
+            return new Vector3(TextureOffsetUniform(option.A, index, vertexCount, maxVertexCount, indexOffset),
+                TextureOffsetUniform(option.B, index, vertexCount, maxVertexCount, indexOffset),
+                TextureOffsetUniform(option.C, index, vertexCount, maxVertexCount, indexOffset));
+        return new Vector3(TextureOffsetDistance(option.A, index, prevTex.X, delta, s.Journey, invLength),
+            TextureOffsetDistance(option.B, index, prevTex.Y, delta, s.Journey, invLength),
+            TextureOffsetDistance(option.C, index, prevTex.Z, delta, s.Journey, invLength));
     }
 
     private static float Fract(float x) => x - MathF.Floor(x);
@@ -346,8 +367,9 @@ public sealed class SuperStripePlugin : EmitterPlugin
         int count = Math.Min(s.HistoryCount, s.History.Count);
         if (count <= 1) { s.RenderVertexCount = 0; return; }
         if (s.Vertices.Length < count * 2) s.Vertices = new SuperStripeVertex[count * 2];
+        if (_totk && s.Tex2.Length < count) s.Tex2 = new Vector3[count];
         float invLen = _uvMapType == 1 ? StripeLengthInv(s) : 0f;
-        float scaleFade = Emitter.CurrentScaleFadeValue();
+        float scaleFade = _totk ? 1f : Emitter.CurrentScaleFadeValue();
         float texOffset = Fract(s.Time) + indexOffset;
         for (int index = 0; index < count; index++)
         {
@@ -355,6 +377,7 @@ public sealed class SuperStripePlugin : EmitterPlugin
             float delta = index > 0 ? (s.History[index - 1].Pos - h.Pos).Length() : 0f;
             Vector3 prevTex = index > 0 ? new Vector3(s.Vertices[(index * 2) - 2].Tex.X, s.Vertices[(index * 2) - 2].Tex.Y, s.Vertices[(index * 2) - 2].Tex.Z) : Vector3.Zero;
             Vector3 uv = TextureUv(s, index, count, _numHistory, texOffset, delta, prevTex, invLen);
+            if (_totk) s.Tex2[index] = TextureUv(s, (_tex3, _tex4, _tex5), index, count, _numHistory, texOffset, delta, index > 0 ? s.Tex2[index - 1] : Vector3.Zero, invLen);
             Put(s.Vertices, index, h.Pos, h.Dir, h.Wing, uv, h.Scale * scaleFade, h.Emat);
         }
         s.RenderVertexCount = count * 2;
@@ -367,8 +390,9 @@ public sealed class SuperStripePlugin : EmitterPlugin
         int div = _numDivide;
         int drawCount = count + ((count - 1) * div);
         if (s.Vertices.Length < drawCount * 2) s.Vertices = new SuperStripeVertex[drawCount * 2];
+        if (_totk && s.Tex2.Length < drawCount) s.Tex2 = new Vector3[drawCount];
         float invLen = _uvMapType == 1 ? StripeLengthInv(s) : 0f;
-        float scaleFade = Emitter.CurrentScaleFadeValue();
+        float scaleFade = _totk ? 1f : Emitter.CurrentScaleFadeValue();
         float texOffset = Fract(s.Time) + indexOffset;
         float indexDiv = 1f / (1 + div);
         int maxVertex = _numHistory + ((_numHistory - 1) * div);
@@ -395,6 +419,7 @@ public sealed class SuperStripePlugin : EmitterPlugin
             Vector3 prevTex = index > 0 ? new Vector3(s.Vertices[(index * 2) - 2].Tex.X, s.Vertices[(index * 2) - 2].Tex.Y, s.Vertices[(index * 2) - 2].Tex.Z) : Vector3.Zero;
             Vector3 uv = TextureUv(s, index, drawCount, maxVertex, texOffset, delta, prevTex, invLen);
             prevVertexPos = pos;
+            if (_totk) s.Tex2[index] = TextureUv(s, (_tex3, _tex4, _tex5), index, drawCount, maxVertex, texOffset, delta, index > 0 ? s.Tex2[index - 1] : Vector3.Zero, invLen);
             Put(s.Vertices, index, pos, dir, h.Wing, uv, h.Scale * scaleFade, emat);
         }
         s.RenderVertexCount = drawCount * 2;
@@ -402,13 +427,38 @@ public sealed class SuperStripePlugin : EmitterPlugin
 
     private byte[] Block(Stripe s, int meshType)
     {
-        var v = new Vector4[6];
+        // TotK (DrawParticleStripe 0x710002699C) adds the mode words in [6] and a per-particle vector in [7].
+        var v = new Vector4[_totk ? 8 : 6];
         v[0] = s.Random;
-        v[1] = new Vector4(_headAlpha, _tailAlpha, 0, 0);
+        v[1] = new Vector4(_headAlpha, _tailAlpha, _totkExtra.X, _totkExtra.Y);
         v[2] = s.Color0;
         v[3] = s.Color1;
         v[4] = new Vector4(s.Time, s.HistoryCount + (_numDivide * (s.HistoryCount - 1)), meshType, s.Life);
-        v[5] = new Vector4(s.HeadPos, 0);
+        v[5] = new Vector4(s.HeadPos, _totk ? _numHistory + (_numDivide * (_numHistory - 1)) : 0);
+        if (_totk)
+        {
+            v[4].Z = 0;
+            float inverse = StripeLengthInv(s);
+            v[6] = new Vector4(_totkMode, _totkModeValue, inverse > 0 ? 1f / inverse : 0f, 0);
+        }
+        return MemoryMarshal.AsBytes(v.AsSpan()).ToArray();
+    }
+
+    /// <summary>TotK's 0x60-byte point: position and width, direction, wing, two sets of texture coordinates, emitter up.</summary>
+    private static byte[] TotkPoints(Stripe s)
+    {
+        int count = s.RenderVertexCount / 2;
+        var v = new Vector4[count * 6];
+        for (int i = 0; i < count; i++)
+        {
+            SuperStripeVertex p = s.Vertices[i * 2];
+            v[i * 6] = p.Pos;
+            v[(i * 6) + 1] = new Vector4(p.Dir.X, p.Dir.Y, p.Dir.Z, 0);
+            v[(i * 6) + 2] = p.Wing;
+            v[(i * 6) + 3] = p.Tex;
+            v[(i * 6) + 4] = new Vector4(s.Tex2[i], 0);
+            v[(i * 6) + 5] = p.Emat;
+        }
         return MemoryMarshal.AsBytes(v.AsSpan()).ToArray();
     }
 
@@ -418,6 +468,13 @@ public sealed class SuperStripePlugin : EmitterPlugin
         foreach (Stripe s in _byParticle.Where(x => x is not null).Select(x => x!).Concat(_delayed))
         {
             if (s.RenderVertexCount == 0) continue;
+            if (_totk)
+            {
+                byte[] points = TotkPoints(s);
+                for (int mesh = 0; mesh <= (_option == 1 ? 1 : 0); mesh++)
+                    draws.Add(new PluginDraw { Bytes = points, Points = true, Mesh = mesh, Count = s.RenderVertexCount, Block = Block(s, mesh) });
+                continue;
+            }
             byte[] bytes = MemoryMarshal.AsBytes(s.Vertices.AsSpan(0, s.RenderVertexCount)).ToArray();
             draws.Add(new PluginDraw { Bytes = bytes, Stride = 80, Count = s.RenderVertexCount, Block = Block(s, 0) });
             if (_option == 1) draws.Add(new PluginDraw { Bytes = bytes, Stride = 80, Count = s.RenderVertexCount, Block = Block(s, 1) });
