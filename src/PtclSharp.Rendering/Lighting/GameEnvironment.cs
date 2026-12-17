@@ -21,6 +21,9 @@ public sealed class GameEnvironment
 
     public Vector3 Ambient { get; set; } = new(0.30f, 0.32f, 0.38f);
 
+    /// <summary>The light colours a host read from its sky, for TotK; without them a particle is lit between <see cref="Ambient"/> and <see cref="SunColor"/>.</summary>
+    public SkyLightColors? SkyLight { get; set; }
+
     public Vector3 FogColor { get; set; } = new(0.60f, 0.66f, 0.76f);
 
     /// <summary>Largest blend towards <see cref="FogColor"/> the distance and height fog can reach; 0 is no fog.</summary>
@@ -70,8 +73,12 @@ public sealed class GameEnvironment
     public byte[] BuildSceneShadingInfo()
     {
         float[] rows = new float[4 * 64];
-        Row(rows, 11, Ambient.X, Ambient.Y, Ambient.Z, 1f);
-        Row(rows, 12, SunColor.X, SunColor.Y, SunColor.Z, 1f);
+        Vector3 above = SkyLight?.Above ?? Ambient, below = SkyLight?.Below ?? SunColor;
+        Vector3 zenith = SkyLight?.Zenith ?? Vector3.Zero, nadir = SkyLight?.Nadir ?? Vector3.Zero;
+        Row(rows, 7, zenith.X, zenith.Y, zenith.Z, 1f);
+        Row(rows, 8, nadir.X, nadir.Y, nadir.Z, 1f);
+        Row(rows, 11, above.X, above.Y, above.Z, 1f);
+        Row(rows, 12, below.X, below.Y, below.Z, 1f);
         return MemoryMarshal.AsBytes(rows.AsSpan()).ToArray();
     }
 

@@ -49,6 +49,9 @@ public sealed unsafe class ParticleRenderer : IDisposable
 
     public GameEnvironment Environment { get; }
 
+    /// <summary>The cube map the custom shaders read the environment from, in the host's own light units; 0 for the stand-in sky.</summary>
+    public uint EnvironmentCube { get => _samplers.EnvironmentCube; set => _samplers.EnvironmentCube = value; }
+
     public ProceduralTextures Textures { get; }
 
     public int DrawCalls { get; private set; }
