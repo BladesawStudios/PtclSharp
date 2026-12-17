@@ -22,6 +22,8 @@ public sealed class EmitterSetInstance
     public Vector3 EmitterVolumeScale = Vector3.One, ParticleEmissionScale = Vector3.One, ParticleScaleForCalculation = Vector3.One;
     public Vector3 AdditionalVel;
     public Vector4 Color = Vector4.One;
+    /// <summary>The effect table's ShaderParam0-3, which TotK's custom shader block 2 hands the set's programs.</summary>
+    public Vector4 ShaderParams;
 
     private readonly List<Emitter> _roots = [];
     private int _emitterCreateId;

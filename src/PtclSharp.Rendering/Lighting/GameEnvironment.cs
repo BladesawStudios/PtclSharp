@@ -43,12 +43,13 @@ public sealed class GameEnvironment
     // what those functions write in clear weather with no cloud shadow; the colours stand in for values the game computes from its live scene.
 
     /// <summary>TotK's custom shader block 1 (0x3E0 bytes) or block 2 (0xD0 bytes) for an emitter on <paramref name="drawPath"/>.</summary>
-    public byte[] BuildTotkBlock(int index, int drawPath)
+    public byte[] BuildTotkBlock(int index, int drawPath, Vector4 shaderParams = default)
     {
         if (index == 2)
         {
             float[] emitter = new float[0xD0 / 4];
             emitter[0] = drawPath is 0x11 or 0x12 ? 1f : 0f;
+            Row(emitter, 7, shaderParams.X, shaderParams.Y, shaderParams.Z, shaderParams.W);
             return MemoryMarshal.AsBytes(emitter.AsSpan()).ToArray();
         }
         float[] rows = new float[0x3E0 / 4];

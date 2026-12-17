@@ -165,7 +165,7 @@ public sealed unsafe class ParticleRenderer : IDisposable
     {
         _uniforms.Upload(gpu.Dynamic, emitter.DynamicBlock);
         for (int i = 0; i < gpu.Game.Length; i++)
-            _uniforms.Upload(gpu.Game[i], totk ? Environment.BuildTotkBlock(i, (int)emitter.Res.DrawPath) : Environment.BuildBlock(i));
+            _uniforms.Upload(gpu.Game[i], totk ? Environment.BuildTotkBlock(i, (int)emitter.Res.DrawPath, emitter.Set.ShaderParams) : Environment.BuildBlock(i));
     }
 
     void BindBlocks(GlProgram program, EmitterGpu gpu)
